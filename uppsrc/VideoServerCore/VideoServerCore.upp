@@ -1,0 +1,23 @@
+description "VideoServerCore: frame server library behind VideoServer: sources (red, image, image-dir, screen, camera, video file), capture pump, frame store with review ring, TCP wire protocol v1/v2/v3\377";
+
+uses
+	Core,
+	Draw,
+	Painter,
+	VideoCore,
+	plugin/jpg,
+	VideoCapture;
+
+library(LINUX) "pthread X11";
+
+library(WIN32 MSC) "mf.lib mfplat.lib mfreadwrite.lib mfuuid.lib ole32.lib user32.lib rpcrt4.lib";
+
+library(WIN32 CLANG) "mf mfplat mfreadwrite mfuuid ole32 user32 rpcrt4";
+
+file
+	AGENTS.md,
+	VideoServerCore.h,
+	Util.cpp,
+	FrameStore.cpp,
+	Sources.cpp,
+	Platform.cpp;

@@ -1,0 +1,15 @@
+description "VideoServerCheck: VideoServerCore checks without hardware: wire protocol v1/v2/v3 against VideoCore's client, review ring, pull mode, pump\377";
+
+uses
+	Core,
+	Draw,
+	plugin/jpg,
+	plugin/png,
+	VideoCore,
+	VideoServerCore;
+
+file
+	main.cpp;
+
+mainconfig
+	"" = "";

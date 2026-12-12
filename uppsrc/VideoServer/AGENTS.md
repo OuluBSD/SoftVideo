@@ -4,28 +4,33 @@ Scope: this file applies to `uppsrc/VideoServer`.
 
 ## Purpose
 
-`VideoServer` is a local capture/video source server used by VisualStateModel
-work. It can serve camera, screen, image, image-directory, and synthetic red
-frame sources.
+`VideoServer` is the command line front end of `VideoServerCore`: it parses
+options, validates them, runs the one-shot modes (`--self-test`,
+`--test-capture`, `--capture-after`, `-l`) and otherwise serves a source
+(camera, screen, image, image directory, red test pattern, video file) over
+the VideoServer wire protocol. Sources, the capture loop, the frame store and
+the protocol live in `uppsrc/VideoServerCore`.
 
 ## Build
 
-- Use `bin\build.exe -m MSVS22x64 .\uppsrc\VideoServer\VideoServer.upp`.
-- Do not use `script/build.py`.
-- Do not edit `bin/build.exe`, `bin/dbg.exe`, `stdsrc/build`, or `uppsrc/dbg`
-  while working on this package.
+    uppbuilder --bazaarcore ../BazaarCore -a uppsrc -a tests -m CLANG VideoServer
+    uppbuilder.exe --bazaarcore ..\BazaarCore -a uppsrc -a tests -m MSVS22x64 VideoServer
+
+The `.FFMPEG` main config enables in-process video decoding (`--source video`,
+currently accepted on Windows only).
 
 ## Verification
 
-- Prefer non-hardware smoke tests first:
-  - `bin\VideoServer.exe --help`
-  - `bin\VideoServer.exe --source red --self-test`
-- Hardware/capture-card tests may fail when the device is unavailable; report
-  those failures explicitly instead of masking them.
+- Without hardware:
+  - `bin/VideoServer --help`
+  - `bin/VideoServer --source red --self-test`
+  - `bin/VideoServer --review-self-test`
+  - `bin/VideoServerCheck` (library checks, see `uppsrc/VideoServerCore`)
+- Capture-card and screen tests may fail when the device or display is
+  unavailable; report those failures explicitly instead of masking them.
 
 ## Notes
 
-- The initial package import preserves the previous single-file implementation.
-- Split source files only when there is a concrete refactor need and keep the
-  package include policy intact.
-
+- Keep option names, defaults and messages stable: scripts and other programs
+  start this binary.
+- New behaviour belongs in `VideoServerCore`, not in `main.cpp`.

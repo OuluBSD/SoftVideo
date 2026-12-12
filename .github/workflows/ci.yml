@@ -117,6 +117,12 @@ jobs:
           uppbuilder tests/VideoCheck -m ${{ matrix.bm }} --bazaarcore "$GITHUB_WORKSPACE/BazaarCore" --uppgeometry "$GITHUB_WORKSPACE/UppGeometry" -v
           ./bin/VideoCheck
 
+      - name: Build & Run VideoServerCheck (${{ matrix.bm }})
+        run: |
+          cd SoftVideo
+          uppbuilder tests/VideoServerCheck -m ${{ matrix.bm }} --bazaarcore "$GITHUB_WORKSPACE/BazaarCore" --uppgeometry "$GITHUB_WORKSPACE/UppGeometry" -v
+          ./bin/VideoServerCheck
+
   build-windows:
     name: Windows (windows-latest - MSVC)
     runs-on: windows-latest
@@ -230,3 +236,10 @@ jobs:
           cd SoftVideo
           uppbuilder.exe tests/VideoCheck -m MSVS22x64 --bazaarcore "%GITHUB_WORKSPACE%\BazaarCore" --uppgeometry "%GITHUB_WORKSPACE%\UppGeometry" -v
           bin\VideoCheck.exe
+
+      - name: Build & Run VideoServerCheck (MSVC)
+        shell: cmd
+        run: |
+          cd SoftVideo
+          uppbuilder.exe tests/VideoServerCheck -m MSVS22x64 --bazaarcore "%GITHUB_WORKSPACE%\BazaarCore" --uppgeometry "%GITHUB_WORKSPACE%\UppGeometry" -v
+          bin\VideoServerCheck.exe
