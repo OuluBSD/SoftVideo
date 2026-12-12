@@ -453,9 +453,11 @@ bool FrameRetentionRing::RunSelfTest()
 		Sleep(40);
 		r.GetByIndex(0, o);     // oldest frame has aged ~400+ ms
 		FrameRingStats st = r.GetStats();
-		if(st.avg_push_interval_ms < 15 || st.avg_push_interval_ms > 60 || st.push_fps < 15 || st.push_fps > 70 ||
+		// Sleeps never return early but may return late on a loaded machine (CI runners measured
+		// 64 ms for Sleep(20)): lower bounds are tight, upper bounds generous.
+		if(st.avg_push_interval_ms < 15 || st.avg_push_interval_ms > 250 || st.push_fps < 4 || st.push_fps > 70 ||
 		   st.last_read_latency_ms < 350 || st.max_read_latency_ms < st.last_read_latency_ms || st.reads != 1 ||
-		   st.latest_age_ms < 30 || st.latest_age_ms > 400 || st.avg_read_latency_ms < 350) {
+		   st.latest_age_ms < 30 || st.latest_age_ms > 1500 || st.avg_read_latency_ms < 350) {
 			Cout() << "FAILED: " << st.ToString() << "\n";
 			return false;
 		}

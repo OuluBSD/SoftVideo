@@ -20,4 +20,4 @@ file
 	Util.cpp,
 	FrameStore.cpp,
 	Sources.cpp,
-	Platform.cpp;
+	Platform.cpp options(BUILDER_OPTION) NOBLITZ;

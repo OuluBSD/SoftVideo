@@ -1,6 +1,9 @@
 // Platform capture: screen (X11 / GDI) and camera (Media Foundation / V4L2 through VideoCapture).
 // Windows headers must come before Core (same order as the original single-file VideoServer).
 #ifdef _WIN32
+// U++ Core renames CY while it includes windows.h; do the same so these headers
+// also work when Core came first (e.g. if this file ends up in a blitz unit).
+#define CY win32_CY_
 #define _WINSOCKAPI_
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -12,6 +15,7 @@
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfreadwrite.lib")
 #pragma comment(lib, "mfuuid.lib")
+#undef CY
 #endif
 
 #include "VideoServerCore.h"
