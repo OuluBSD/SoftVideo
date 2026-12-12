@@ -4,6 +4,14 @@
 
 using namespace Upp;
 
+static void Require(bool ok, const String& what)
+{
+	if(ok)
+		return;
+	Cout() << "FAIL: " << what << "\n";
+	Exit(1);
+}
+
 CONSOLE_APP_MAIN
 {
 	StdLogSetup(LOG_COUT | LOG_FILE);
@@ -93,6 +101,70 @@ CONSOLE_APP_MAIN
 		file_source.Close();
 
 		Cout() << "PASS: VsmVideoFileFrameSource verified\n";
+	}
+
+	// 4. FrameRetentionRing (multi-threaded stress test)
+	Cout() << "[4] Testing FrameRetentionRing...\n";
+	Require(FrameRetentionRing::RunSelfTest(), "FrameRetentionRing self test");
+	Cout() << "PASS: FrameRetentionRing verified\n";
+
+	// 5. PlaybackRateControl
+	Cout() << "[5] Testing PlaybackRateControl...\n";
+	{
+		PlaybackRateControl rate(1.0);
+		Require(rate.GetAdjustedIntervalMs(40) == 40 && rate.PacedTimestampDelta(100) == 100, "1.0x");
+		rate.SetSpeedFactor(2.0);
+		Require(rate.GetAdjustedIntervalMs(40) == 20 && rate.PacedTimestampDelta(100) == 50, "2.0x");
+		rate.SetSpeedFactor(0.5);
+		Require(rate.GetAdjustedIntervalMs(40) == 80 && rate.PacedTimestampDelta(100) == 200, "0.5x");
+		rate.SetSpeedFactor(0.25);
+		Require(rate.GetAdjustedIntervalMs(40) == 160 && rate.PacedTimestampDelta(100) == 400, "0.25x");
+		rate.SetSpeedFactor(4.0);
+		Require(rate.GetAdjustedIntervalMs(40) == 10 && rate.PacedTimestampDelta(100) == 25, "4.0x");
+		Require(PlaybackRateControl::GetPresetCount() == 5 && rate.GetPresetIndex() == 4 && !rate.StepPreset(+1),
+		        "preset index / upper limit");
+		Require(rate.StepPreset(-1) && rate.GetSpeedFactor() == 2.0 && rate.SetPresetIndex(0) &&
+		        rate.GetSpeedFactor() == 0.25 && !rate.StepPreset(-1), "preset stepping");
+		rate.SetSpeedFactor(1.5);
+		Require(rate.GetPresetIndex() == -1 && rate.StepPreset(+1) && rate.GetSpeedFactor() == 2.0, "off-preset snap");
+		rate.SetSpeedFactor(-3.0);
+		Require(rate.GetSpeedFactor() == 1.0, "invalid speed falls back to 1.0");
+		PlaybackRateControl st;
+		Require(st.ConsumeStep(), "running control allows frames");
+		st.RequestStep(2);
+		Require(st.IsPaused() && st.GetPendingSteps() == 2 && st.ConsumeStep() && st.ConsumeStep() && !st.ConsumeStep(),
+		        "frame stepping");
+		st.SetPaused(false);
+		Require(st.ConsumeStep(), "resume");
+		Cout() << "PASS: PlaybackRateControl verified\n";
+	}
+
+	// 6. VideoFfmpegPipe (needs ffmpeg and ffprobe in PATH; skipped without them)
+	Cout() << "[6] Testing VideoFfmpegPipe...\n";
+	if(!VideoFfmpegPipe::HasFfmpeg()) {
+		VideoFfmpegPipe p;
+		Require(!p.Open("-f lavfi -i testsrc", 3, 32, 24, 10) && !p.GetLastError().IsEmpty(), "fails cleanly without ffmpeg");
+		Cout() << "SKIP: ffmpeg not found\n";
+	}
+	else {
+		VideoFfmpegPipe p;
+		Require(p.Open("-f lavfi -i testsrc=size=320x240:rate=25 -t 1", 3, 160, 120, 25), "open lavfi: " + p.GetLastError());
+		Require(p.GetWidth() == 160 && p.GetHeight() == 120 && p.GetChannels() == 3, "scaled geometry");
+		Vector<byte> f;
+		int n = 0;
+		while(p.ReadFrame(f)) {
+			Require(f.GetCount() == 160 * 120 * 3, "frame size");
+			n++;
+		}
+		Require(p.IsEof() && n == 25 && p.GetFrameIndex() == 25, Format("25 frames then EOF (got %d)", n));
+		int w = 0, h = 0, fps = 0;
+		Require(VideoFfmpegPipe::Probe("-f lavfi -i testsrc=size=64x48:rate=15", w, h, fps) && w == 64 && h == 48 && fps == 15,
+		        "probe");
+		VideoFfmpegPipe bad;
+		Require(!bad.Open("-i " + VideoFfmpegPipe::ShellQuote("no such file.mp4"), 3, 0, 0, 0) &&
+		        !bad.GetLastError().IsEmpty(), "missing file reports an error");
+		Require(VideoFfmpegPipe::ShellQuote("it's") == "'it'\\''s'", "shell quoting");
+		Cout() << "PASS: VideoFfmpegPipe verified\n";
 	}
 
 	Cout() << "\n========================================\n";

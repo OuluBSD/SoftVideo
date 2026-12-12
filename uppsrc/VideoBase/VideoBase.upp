@@ -1,0 +1,14 @@
+description "VideoBase: Core-only video building blocks: frame retention ring, playback rate control, ffmpeg raw-video pipe\377";
+
+uses
+	Core;
+
+file
+	AGENTS.md,
+	VideoBase.h,
+	FrameRing.h,
+	FrameRing.cpp,
+	RateControl.h,
+	RateControl.cpp,
+	FfmpegPipe.h,
+	FfmpegPipe.cpp;

@@ -4,7 +4,8 @@ uses
 	Core,
 	Draw,
 	plugin/jpg,
-	plugin/png;
+	plugin/png,
+	VideoBase;
 
 file
 	VideoCore.h,

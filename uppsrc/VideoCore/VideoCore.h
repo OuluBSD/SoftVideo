@@ -3,6 +3,7 @@
 
 #include <Core/Core.h>
 #include <Draw/Draw.h>
+#include <VideoBase/VideoBase.h>
 
 #ifndef LogInfo
 #define LogInfo(log, tag, msg) RLOG(tag << ": " << msg)
