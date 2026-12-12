@@ -1,0 +1,9 @@
+description "VideoCapture: in-process V4L2 MJPEG capture with device enumeration, newest-frame slot and packet sinks\377";
+
+uses
+	Core;
+
+file
+	AGENTS.md,
+	VideoCapture.h,
+	VideoCapture.cpp;

@@ -1,0 +1,13 @@
+description "FastJpeg: TurboJPEG decoding into Image with DCT scaling, for live video\377";
+
+uses
+	Core,
+	Draw;
+
+uses(NOTURBOJPEG) plugin/jpg;
+
+library(!NOTURBOJPEG) turbojpeg;
+
+file
+	FastJpeg.h,
+	FastJpeg.cpp;

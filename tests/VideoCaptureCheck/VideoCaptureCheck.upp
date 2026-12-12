@@ -1,0 +1,14 @@
+description "VideoCaptureCheck: VideoCapture self test and optional hardware capture test\377";
+
+uses
+	Core,
+	Draw,
+	plugin/jpg,
+	VideoCapture,
+	FastJpeg;
+
+file
+	main.cpp;
+
+mainconfig
+	"" = "";
