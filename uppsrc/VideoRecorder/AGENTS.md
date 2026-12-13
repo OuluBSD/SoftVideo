@@ -4,13 +4,23 @@ Scope: this file applies to `uppsrc/VideoRecorder`.
 
 ## Purpose
 
-Record a running `VideoServer` stream into reusable regression video files and
-sidecar manifests.
+Record a running `VideoServer` stream (wire protocol, through VideoCore's
+`VsmVideoServerFrameSource`) into reusable regression video files and sidecar
+manifests.
 
 ## Build
 
-- Use `bin\build.exe -m MSVS22x64 .\uppsrc\VideoRecorder\VideoRecorder.upp`.
-- Do not use `script/build.py`.
+    uppbuilder --bazaarcore ../BazaarCore -a uppsrc -a tests -m CLANG VideoRecorder
+    uppbuilder.exe --bazaarcore ..\BazaarCore -a uppsrc -a tests -m MSVS22x64 VideoRecorder
+
+Needs the libavformat/libavcodec/libavutil/libswscale development files
+(Windows: the FFmpeg DLLs, delay-loaded; `--ffmpeg-dll-dir`).
+
+## Verification
+
+    bin/VideoServer --source pattern --port 8090 & sleep 3   # server startup
+    bin/VideoRecorder --port 8090 --seconds 3 --out /tmp/rec.mp4
+    ffprobe -v error -show_entries stream=codec_name,width,height /tmp/rec.mp4
 
 ## Notes
 

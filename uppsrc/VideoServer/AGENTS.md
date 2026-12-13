@@ -9,10 +9,12 @@ Scope: this file applies to `uppsrc/VideoServer`.
 (`--self-test`, `--test-capture`, `--capture-after`, `-l`, `--ring-test`,
 `--live-test`) and otherwise serves a source (camera, screen, image, image
 directory, red or moving test pattern, video file, network stream, ffmpeg test
-device) in one of four modes:
+device) in one of three modes:
 
 - the VideoServer wire protocol (default, `--port`, 8082);
-- Y4M to a file, FIFO or stdout (`--y4m-out`) or to TCP clients (`--stream-y4m`);
+- Y4M to a file, FIFO or stdout (`--y4m-out`) or to TCP clients (`--stream-y4m`;
+  with `--max-frames` it serves one client and exits, otherwise clients one
+  after another);
 - live broadcast (`--live`): RTMP, HTTP-FLV, MJPEG, HLS, `/status` and the
   JSON control endpoint (`Live.cpp` over `VideoLive`).
 
@@ -61,3 +63,14 @@ package only, so by default it is not), otherwise by an `ffmpeg` child process
 - Live mode closes inherited descriptors above stderr first and stops cleanly on
   SIGINT/SIGTERM (encoder stopped, temporary HLS directory removed).
 - New behaviour belongs in `VideoServerCore`, not in `main.cpp`.
+
+## History
+
+SoftVideo's VideoServer and BrownBear's VideoServer were merged here
+(December 2026): BrownBear contributed the live streaming (now `VideoLive`),
+ffmpeg-decoded files, URLs and devices, Y4M output, speed control and the
+JSON control endpoint; its raw-RGB wire protocol was dropped. BrownBear's own
+test pattern stayed there (`RealtimeVideoFeed`, as a `VideoSource`).
+Consumers: SkylarkManager VideoFeedApp (`--live`), BrownBear
+`RealtimeVideoFeed` (wire protocol through VideoCore), VideoPlayer and
+VideoRecorder here.

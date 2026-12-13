@@ -19,20 +19,31 @@ Part of the [OuluBSD](https://github.com/OuluBSD) project.
 | **Fast JPEG** | `FastJpeg` | TurboJPEG decoding into `Image` with 1/2, 1/4, 1/8 DCT scaling for live video (falls back to `plugin/jpg` with `NOTURBOJPEG`) |
 | **Video Server** | `VideoServer`, `VideoServerCore` | Live capture/video source server (camera, screen, image directory, test patterns, video files and network streams) over the VideoServer wire protocol, Y4M for players, or `--live`; the server itself is the `VideoServerCore` library, `VideoServer` is its command line |
 | **Video Live** | `VideoLive` | Live broadcast of a frame ring as RTMP, HTTP-FLV, MJPEG and HLS with a status page, access tokens and a JSON control hook; ffmpeg encodes (POSIX) |
-| **Video Recorder** | `VideoRecorder` | Direct-to-disk MP4 stream recording pipeline using FFmpeg / libavcodec |
+| **Video Recorder** | `VideoRecorder` | Records a VideoServer stream to MP4 through FFmpeg / libavcodec |
 | **Raster Player** | `RasterPlayer` | Lightweight animated GIF and multi-page TIFF player control |
 
 ---
 
 ## Building & Verification
 
-`SoftVideo` builds with [UppBuilder](https://github.com/OuluBSD/UppBuilder) across Linux, macOS, and Windows:
+`SoftVideo` builds with [UppBuilder](https://github.com/OuluBSD/UppBuilder) across Linux, macOS, and Windows,
+on top of [BazaarCore](https://github.com/OuluBSD/BazaarCore) checked out next to this repository:
 
 ```bash
-# Build and run verification test suite
-uppbuilder tests/VideoCheck -m CLANG --bazaarcore /path/to/BazaarCore -v
-./bin/VideoCheck
+uppbuilder --bazaarcore ../BazaarCore -a uppsrc -a tests -m CLANG VideoServer   # -> bin/VideoServer
+uppbuilder --bazaarcore ../BazaarCore -a uppsrc -a tests -m CLANG VideoCheck && bin/VideoCheck
 ```
+
+Headless checks (no camera or display needed; the ffmpeg parts are skipped when ffmpeg is missing):
+
+| Check | Covers |
+|---|---|
+| `VideoCheck` | VideoBase and VideoCore |
+| `VideoServerCheck` | VideoServerCore: sources, frame store, wire protocol, Y4M |
+| `VideoLiveCheck` | VideoLive tokens and protocols; `--e2e` streams to ffmpeg/ffprobe players |
+| `VideoCaptureCheck` | VideoCapture; `--device /dev/videoN` with hardware |
+
+Per-package notes (build, verification, rules) are in `uppsrc/<Package>/AGENTS.md`.
 
 ---
 
