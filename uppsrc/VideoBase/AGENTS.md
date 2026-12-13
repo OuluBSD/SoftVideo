@@ -14,6 +14,8 @@ Building blocks shared by video servers, players and feeds:
   frame stepping.
 - `VideoFfmpegPipe`: decodes files, V4L2 devices and lavfi test sources
   through an ffmpeg child process into raw RGB24 or RGBA frames.
+- `RenderTestPatternFrame`: a moving RGB24 test pattern (colour bars, a
+  bouncing square, a frame counter) for servers and tests.
 
 ## Rules
 
@@ -32,3 +34,5 @@ Building blocks shared by video servers, players and feeds:
 
 Moved from BrownBear `uppsrc/VideoServer` (FrameRing.h/.cpp and two classes of
 VideoServer.h/.cpp) at commit e40b7bf, where they were written.
+`TestPattern.cpp` reuses BrownBear's 7-segment digit helpers (`LiveStream.cpp`);
+the pattern itself is new.

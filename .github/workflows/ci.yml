@@ -73,7 +73,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y make clang g++ libbz2-dev libexpat1-dev libfontconfig1-dev libfreetype-dev liblz4-dev liblzma-dev libpcre2-dev libpng-dev libjpeg-dev libssl-dev libx11-dev libxcb1-dev libxxhash-dev libzstd-dev zlib1g-dev libgtk-3-dev libnotify-dev libtiff-dev
+          sudo apt-get install -y make clang g++ libbz2-dev libexpat1-dev libfontconfig1-dev libfreetype-dev liblz4-dev liblzma-dev libpcre2-dev libpng-dev libjpeg-dev libssl-dev libx11-dev libxcb1-dev libxxhash-dev libzstd-dev zlib1g-dev libgtk-3-dev libnotify-dev libtiff-dev ffmpeg curl
 
       - name: Install System Dependencies (macOS)
         if: runner.os == 'macOS'
@@ -122,6 +122,18 @@ jobs:
           cd SoftVideo
           uppbuilder tests/VideoServerCheck -m ${{ matrix.bm }} --bazaarcore "$GITHUB_WORKSPACE/BazaarCore" --uppgeometry "$GITHUB_WORKSPACE/UppGeometry" -v
           ./bin/VideoServerCheck
+
+      - name: Build & Run VideoLiveCheck (${{ matrix.bm }})
+        run: |
+          cd SoftVideo
+          uppbuilder tests/VideoLiveCheck -m ${{ matrix.bm }} --bazaarcore "$GITHUB_WORKSPACE/BazaarCore" --uppgeometry "$GITHUB_WORKSPACE/UppGeometry" -v
+          if [ "$RUNNER_OS" = "Linux" ]; then ./bin/VideoLiveCheck --e2e; else ./bin/VideoLiveCheck; fi
+
+      - name: Build VideoServer (${{ matrix.bm }})
+        run: |
+          cd SoftVideo
+          uppbuilder uppsrc/VideoServer -m ${{ matrix.bm }} --bazaarcore "$GITHUB_WORKSPACE/BazaarCore" --uppgeometry "$GITHUB_WORKSPACE/UppGeometry" -v
+          ./bin/VideoServer --source pattern --y4m-out pattern.y4m --max-frames 3
 
   build-windows:
     name: Windows (windows-latest - MSVC)
@@ -243,3 +255,17 @@ jobs:
           cd SoftVideo
           uppbuilder.exe tests/VideoServerCheck -m MSVS22x64 --bazaarcore "%GITHUB_WORKSPACE%\BazaarCore" --uppgeometry "%GITHUB_WORKSPACE%\UppGeometry" -v
           bin\VideoServerCheck.exe
+
+      - name: Build & Run VideoLiveCheck (MSVC)
+        shell: cmd
+        run: |
+          cd SoftVideo
+          uppbuilder.exe tests/VideoLiveCheck -m MSVS22x64 --bazaarcore "%GITHUB_WORKSPACE%\BazaarCore" --uppgeometry "%GITHUB_WORKSPACE%\UppGeometry" -v
+          bin\VideoLiveCheck.exe
+
+      - name: Build VideoServer (MSVC)
+        shell: cmd
+        run: |
+          cd SoftVideo
+          uppbuilder.exe uppsrc/VideoServer -m MSVS22x64 --bazaarcore "%GITHUB_WORKSPACE%\BazaarCore" --uppgeometry "%GITHUB_WORKSPACE%\UppGeometry" -v
+          bin\VideoServer.exe --source pattern --y4m-out pattern.y4m --max-frames 3

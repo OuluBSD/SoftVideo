@@ -462,7 +462,23 @@ struct CameraVideoSource::Impl {
 #endif
 };
 
-CameraVideoSource::CameraVideoSource(int device_index) : device_index_(device_index) {}
+CameraVideoSource::CameraVideoSource(int device_index)
+{
+	cfg_.index = device_index;
+}
+
+CameraVideoSource::CameraVideoSource(const CameraVideoConfig& cfg) : cfg_(cfg) {}
+
+int CameraVideoSource::GetFps() const
+{
+#if defined(PLATFORM_LINUX)
+	if(impl_) {
+		int f = impl_->cap.GetFps();
+		return f > 0 ? f : cfg_.fps;
+	}
+#endif
+	return cfg_.fps;
+}
 
 CameraVideoSource::~CameraVideoSource()
 {
@@ -493,16 +509,17 @@ bool CameraVideoSource::Open()
 	error_.Clear();
 	info_.Clear();
 #if defined(_WIN32)
-	if(!impl_->cap.Open(device_index_)) {
+	if(!impl_->cap.Open(cfg_.index)) {
 		error_ = "Failed to open device.";
 		return false;
 	}
 	return true;
 #elif defined(PLATFORM_LINUX)
 	VideoCaptureConfig cfg;
-	cfg.device = "/dev/video" + AsString(device_index_);
-	cfg.width = 1920;
-	cfg.height = 1080;
+	cfg.device = cfg_.device.GetCount() ? cfg_.device : "/dev/video" + AsString(cfg_.index);
+	cfg.width = cfg_.size.cx;
+	cfg.height = cfg_.size.cy;
+	cfg.fps = cfg_.fps;
 	if(!impl_->cap.Start(cfg)) {
 		error_ = impl_->cap.GetLastError();
 		return false;

@@ -5,10 +5,13 @@ uses
 	Draw,
 	VideoCore,
 	VideoServerCore,
+	VideoLive,
 	plugin/jpg;
 
 file
 	AGENTS.md,
+	VideoServer.h,
+	Live.cpp,
 	main.cpp;
 
 mainconfig

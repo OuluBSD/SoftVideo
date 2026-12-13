@@ -1,11 +1,9 @@
-// VideoServer: command line front end of VideoServerCore.
+// VideoServer: command line front end of VideoServerCore and VideoLive.
 // Argument parsing, validation and the one-shot modes (self test, test capture,
-// delayed capture, device list) live here; serving is VideoServerCore.
+// delayed capture, device list) live here; serving is VideoServerCore, --live is
+// Live.cpp over VideoLive.
 
-#include <Core/Core.h>
-#include <Draw/Draw.h>
-#include <VideoCore/VideoCore.h>
-#include <VideoServerCore/VideoServerCore.h>
+#include "VideoServer.h"
 #include <plugin/jpg/jpg.h>
 
 using namespace Upp;
@@ -13,8 +11,14 @@ using namespace Upp;
 struct LocalCommandLineArguments {
 	int port = VIDEO_SERVER_DEFAULT_PORT;
 	int fps = 10;
+	bool fps_set = false;
 	int device_idx = 0;
+	String device_path;          // --device /dev/videoN (Linux) or lavfi:<spec>
+	Size size = Size(0, 0);      // --size WxH (camera, ffmpeg devices)
 	String source = "camera";
+	bool source_set = false;
+	bool url = false;            // --url: network stream through ffmpeg, no looping
+	String video_backend;
 	String image_path;
 	String image_dir;
 	String video_path;
@@ -40,20 +44,52 @@ struct LocalCommandLineArguments {
 	int review_retention_ms = 15000;
 	int review_memory_mb = 256;
 	bool review_self_test = false;
+	bool ring_test = false;
+	bool live_test = false;
+	bool stream_y4m = false;
+	String y4m_out;
+	int max_frames = 0;
+	bool live = false;
+	bool exit_with_parent = false;
+	int duration_s = 0;
+	LiveStreamConfig live_cfg;
+	String bad_arg;
+
+	static bool IsNumber(const String& s) {
+		if(s.IsEmpty()) return false;
+		for(char c : s) if(!IsDigit(c)) return false;
+		return true;
+	}
+	void Imply(const char* src) {
+		if(!source_set) source = src;
+	}
 
 	void Parse(const Vector<String>& args) {
 		for(int i = 0; i < args.GetCount(); i++) {
 			if(args[i] == "--port" && i + 1 < args.GetCount()) { port = StrInt(args[i+1]); i++; }
-			else if(args[i] == "--fps" && i + 1 < args.GetCount()) { fps = StrInt(args[i+1]); i++; }
-			else if(args[i] == "--device" && i + 1 < args.GetCount()) { device_idx = StrInt(args[i+1]); i++; }
-			else if(args[i] == "--source" && i + 1 < args.GetCount()) { source = ToLower(args[i+1]); i++; }
-			else if(args[i] == "--image" && i + 1 < args.GetCount()) { image_path = args[i+1]; i++; }
-			else if(args[i] == "--image-dir" && i + 1 < args.GetCount()) { image_dir = args[i+1]; i++; }
-			else if(args[i] == "--video" && i + 1 < args.GetCount()) { video_path = args[i+1]; i++; }
+			else if(args[i] == "--fps" && i + 1 < args.GetCount()) { fps = StrInt(args[i+1]); fps_set = true; i++; }
+			else if(args[i] == "--device" && i + 1 < args.GetCount()) {
+				String d = args[++i];
+				if(IsNumber(d)) device_idx = StrInt(d);
+				else device_path = d;
+				Imply("camera");
+			}
+			else if(args[i] == "--size" && i + 1 < args.GetCount()) {
+				String v = args[++i];
+				int x = v.Find('x');
+				if(x > 0) size = Size(StrInt(v.Left(x)), StrInt(v.Mid(x + 1)));
+				if(size.cx <= 0 || size.cy <= 0) bad_arg = "--size must be WxH, e.g. 640x480";
+			}
+			else if(args[i] == "--source" && i + 1 < args.GetCount()) { source = ToLower(args[i+1]); source_set = true; i++; }
+			else if(args[i] == "--image" && i + 1 < args.GetCount()) { image_path = args[i+1]; Imply("image"); i++; }
+			else if(args[i] == "--image-dir" && i + 1 < args.GetCount()) { image_dir = args[i+1]; Imply("image-dir"); i++; }
+			else if(args[i] == "--video" && i + 1 < args.GetCount()) { video_path = args[i+1]; Imply("video"); i++; }
+			else if(args[i] == "--url" && i + 1 < args.GetCount()) { video_path = args[i+1]; url = true; Imply("video"); i++; }
+			else if(args[i] == "--video-backend" && i + 1 < args.GetCount()) { video_backend = ToLower(args[i+1]); i++; }
 			else if(args[i] == "--video-start-ms" && i + 1 < args.GetCount()) { video_start_ms = ScanInt64(args[i+1]); video_start_ms_set = true; i++; }
 			else if(args[i] == "--video-work-dir" && i + 1 < args.GetCount()) { video_work_dir = args[i+1]; i++; }
 			else if(args[i] == "--ffmpeg" && i + 1 < args.GetCount()) { ffmpeg = args[i+1]; i++; }
-			else if(args[i] == "--screen-rect" && i + 1 < args.GetCount()) { screen_rect = args[i+1]; i++; }
+			else if(args[i] == "--screen-rect" && i + 1 < args.GetCount()) { screen_rect = args[i+1]; Imply("screen"); i++; }
 			else if(args[i] == "-l") list_devices = true;
 			else if(args[i] == "--self-test") self_test = true;
 			else if(args[i] == "--test-capture") test_capture = true;
@@ -69,9 +105,31 @@ struct LocalCommandLineArguments {
 			else if(args[i] == "--review-retention-ms" && i + 1 < args.GetCount()) { review_retention_ms = StrInt(args[i+1]); i++; }
 			else if(args[i] == "--review-memory-mb" && i + 1 < args.GetCount()) { review_memory_mb = StrInt(args[i+1]); i++; }
 			else if(args[i] == "--review-self-test") review_self_test = true;
+			else if(args[i] == "--ring-test") ring_test = true;
+			else if(args[i] == "--live-test") live_test = true;
+			else if(args[i] == "--stream-y4m") stream_y4m = true;
+			else if(args[i] == "--y4m-out" && i + 1 < args.GetCount()) { y4m_out = args[i+1]; i++; }
+			else if(args[i] == "--max-frames" && i + 1 < args.GetCount()) { max_frames = max(0, StrInt(args[i+1])); i++; }
+			else if(args[i] == "--live") live = true;
+			else if(args[i] == "--exit-with-parent") exit_with_parent = true;
+			else if(args[i] == "--duration" && i + 1 < args.GetCount()) { duration_s = max(0, StrInt(args[i+1])); i++; }
+			else if(args[i] == "--bind" && i + 1 < args.GetCount()) { live_cfg.bind_ip = args[i+1]; i++; }
+			else if(args[i] == "--rtmp-port" && i + 1 < args.GetCount()) { live_cfg.rtmp_port = StrInt(args[i+1]); i++; }
+			else if(args[i] == "--http-port" && i + 1 < args.GetCount()) { live_cfg.http_port = StrInt(args[i+1]); i++; }
+			else if(args[i] == "--app" && i + 1 < args.GetCount()) { live_cfg.app = args[i+1]; i++; }
+			else if(args[i] == "--stream" && i + 1 < args.GetCount()) { live_cfg.stream = args[i+1]; i++; }
+			else if(args[i] == "--bitrate" && i + 1 < args.GetCount()) { live_cfg.bitrate_kbps = StrInt(args[i+1]); i++; }
+			else if(args[i] == "--no-hls") live_cfg.hls = false;
+			else if(args[i] == "--no-mjpeg") live_cfg.mjpeg = false;
 			else if(args[i] == "--help" || args[i] == "-h") show_help = true;
 		}
-		if(source != "camera" && source != "red" && source != "image" && source != "image-dir" && source != "screen" && source != "video")
+		if(device_path.StartsWith("lavfi:") && source == "camera") {
+			// ffmpeg test device: decoded like a stream
+			source = "video";
+			video_path = device_path;
+			url = true;
+		}
+		if(source != "camera" && source != "red" && source != "pattern" && source != "image" && source != "image-dir" && source != "screen" && source != "video")
 			source = "camera";
 		if (wire_format != "mjpeg" && wire_format != "yuv")
 			wire_format = "mjpeg";
@@ -88,18 +146,30 @@ struct LocalCommandLineArguments {
 		       << "Usage: VideoServer [options]\n\n"
 		       << "Options:\n"
 		       << "  -l               List available video capture devices\n"
-		       << "  --source <camera|red|image|image-dir|screen|video>\n"
-		       << "                   Set frame source (default: camera)\n"
-		       << "  --device <idx>   Set the capture device index (default: 0)\n"
+		       << "  --source <camera|red|pattern|image|image-dir|screen|video>\n"
+		       << "                   Set frame source (default: camera; --device, --image, --image-dir,\n"
+		       << "                   --video, --url and --screen-rect imply theirs)\n"
+		       << "  --device <idx|path|lavfi:spec>\n"
+		       << "                   Capture device index (default: 0), a device path such as\n"
+		       << "                   /dev/video0 (Linux), or an ffmpeg test source, e.g.\n"
+		       << "                   lavfi:testsrc=size=320x240:rate=30\n"
+		       << "  --size <WxH>     Capture size for --source camera (default: 1920x1080)\n"
 		       << "  --image <path>   Source image path (required when --source image)\n"
 		       << "  --image-dir <path>  Directory source for --source image-dir\n"
-		       << "  --video <path>   Video file source for --source video (decoded in-process via libavcodec, loops forever)\n"
+		       << "  --video <path>   Video file source (loops forever)\n"
+		       << "  --url <url>      Network stream source (rtmp, http, rtsp: anything ffmpeg reads)\n"
+		       << "  --video-backend <libavcodec|ffmpeg>\n"
+		       << "                   Video decoder: in-process libavcodec (needs a FFMPEG build of\n"
+		       << "                   VideoCore) or an ffmpeg child process (POSIX). Default: libavcodec\n"
+		       << "                   when built in, else ffmpeg\n"
 		       << "  --video-start-ms <ms>  Seek video source before its first served frame\n"
 		       << "  --video-work-dir <dir>  Deprecated/ignored (no longer extracts frames to disk)\n"
 		       << "  --ffmpeg <exe>   Deprecated/ignored (no external ffmpeg subprocess is used)\n"
 		       << "  --screen-rect <x,y,w,h>  Screen region (default: full screen)\n"
 		       << "  --port <port>    Set the server port (default: 8082)\n"
-		       << "  --fps <fps>      Set the target FPS (default: 10)\n"
+		       << "  --fps <fps>      Set the target FPS (default: 10). With --live or Y4M output also\n"
+		       << "                   the camera's requested rate (default: 30) and the pace of\n"
+		       << "                   sources without a native rate\n"
 		       << "  --self-test      Capture one frame from selected source and exit\n"
 		       << "  --test-capture   Capture one frame, save to bin/test_capture.jpg, and exit\n"
 		       << "  --capture-after <seconds>\n"
@@ -108,7 +178,8 @@ struct LocalCommandLineArguments {
 		       << "  --wire-format <mjpeg|yuv>  Payload format for streaming (default: mjpeg)\n"
 		       << "  --no-touch       Skip rescale/extra transforms when possible\n"
 		       << "  --stats          Print capture payload stats once per second\n"
-		       << "  --speed <factor> --source video only: decouple content advance rate from\n"
+		       << "  --speed <factor> --live and Y4M: playback speed of any source. Wire protocol,\n"
+		       << "                   --source video only: decouple content advance rate from\n"
 		       << "                   --fps serving cadence (default: 1.0). At 0.2, the decoder\n"
 		       << "                   advances (decodes a new frame) once every round(1/factor)\n"
 		       << "                   serving iterations; other iterations re-serve the same\n"
@@ -121,6 +192,27 @@ struct LocalCommandLineArguments {
 		       << "  --review-retention-ms <ms>  Retain timestamped video frames for targeted review (default: 15000)\n"
 		       << "  --review-memory-mb <MB>     Maximum retained review JPEG memory (default: 256)\n"
 		       << "  --review-self-test          Verify bounded review-ring eviction and nearest-PTS lookup\n"
+		       << "  --ring-test      FrameRetentionRing self test\n"
+		       << "  --live-test      Live server self test, end to end (needs ffmpeg; uses curl, mpv, ffplay)\n"
+		       << "\nPlayer output (YUV4MPEG2 4:4:4, paced at the source rate or --fps; --speed scales it):\n"
+		       << "  --stream-y4m     Serve a Y4M stream on --port instead of the wire protocol\n"
+		       << "                   (mpv tcp://127.0.0.1:PORT)\n"
+		       << "  --y4m-out <file|fifo|->  Write a Y4M stream to a file, FIFO or stdout\n"
+		       << "  --max-frames <N> Stop Y4M output after N frames\n"
+		       << "\nLive broadcast (POSIX; ffmpeg encodes):\n"
+		       << "  --live           Serve RTMP, HTTP-FLV, MJPEG, HLS, a status page and JSON control:\n"
+		       << "                   rtmp://host:P/APP/STREAM, http://host:P/APP/STREAM.flv|.mjpeg|.jpg,\n"
+		       << "                   http://host:P/APP/STREAM/index.m3u8, /status,\n"
+		       << "                   /APP/control?cmd=speed&value=2|preset&dir=1|pause|resume|step&n=1|info\n"
+		       << "  --rtmp-port <P>  RTMP port (default: 1935, 0 = off)\n"
+		       << "  --http-port <P>  HTTP port (default: 8088, 0 = off)\n"
+		       << "  --bind <ip>      Listen address (default: all interfaces). With the environment\n"
+		       << "                   variable VSM_LIVE_SECRET set, every HTTP request needs a token\n"
+		       << "  --app <name> --stream <name>  URL names (default: live / pattern)\n"
+		       << "  --bitrate <kbps> H.264 bitrate (default: 1500)\n"
+		       << "  --no-hls --no-mjpeg  Turn outputs off\n"
+		       << "  --duration <s>   Stop after s seconds (default: run until stopped)\n"
+		       << "  --exit-with-parent  Stop when the parent process exits\n"
 		       << "  --help, -h       Show this help message\n";
 	}
 };
@@ -131,11 +223,14 @@ static bool SaveCapture(const String& name, const Image& img, int quality, Strin
 	return JPGEncoder().Quality(quality).SaveFile(path, img);
 }
 
-static One<VideoSource> MakeSource(const LocalCommandLineArguments& cla, bool has_screen_rect, const Rect& screen_rect)
+static One<VideoSource> MakeSource(const LocalCommandLineArguments& cla, bool has_screen_rect, const Rect& screen_rect,
+                                   bool paced_speed = false)
 {
 	One<VideoSource> src;
 	if(cla.source == "red")
 		src.Create<RedVideoSource>(cla.wire_format == "yuv");
+	else if(cla.source == "pattern")
+		src.Create<PatternVideoSource>(cla.size.cx > 0 ? cla.size : Size(640, 360), cla.fps_set ? max(cla.fps, 1) : 25);
 	else if(cla.source == "image")
 		src.Create<ImageVideoSource>(cla.image_path);
 	else if(cla.source == "image-dir")
@@ -147,11 +242,23 @@ static One<VideoSource> MakeSource(const LocalCommandLineArguments& cla, bool ha
 		vc.path = cla.video_path;
 		vc.start_ms_set = cla.video_start_ms_set;
 		vc.start_ms = cla.video_start_ms;
-		vc.speed = cla.speed;
+		vc.speed = paced_speed ? 1.0 : cla.speed;   // live/Y4M: speed is the pacing rate instead
+		vc.loop = !cla.url;
+		vc.backend = cla.video_backend;
+		vc.size = cla.size;
+		vc.fps = cla.fps_set ? cla.fps : 0;
 		src.Create<FileVideoSource>(vc);
 	}
-	else
-		src.Create<CameraVideoSource>(cla.device_idx);
+	else {
+		CameraVideoConfig cc;
+		cc.index = cla.device_idx;
+		cc.device = cla.device_path;
+		if(cla.size.cx > 0)
+			cc.size = cla.size;
+		if(cla.fps_set && paced_speed)   // wire mode keeps the device rate (see issue: --fps)
+			cc.fps = max(cla.fps, 1);
+		src.Create<CameraVideoSource>(cc);
+	}
 	return src;
 }
 
@@ -159,6 +266,20 @@ CONSOLE_APP_MAIN {
 	LocalCommandLineArguments cla;
 	cla.Parse(CommandLine());
 	if (cla.show_help) { cla.PrintHelp(); return; }
+	if(cla.bad_arg.GetCount()) {
+		Cerr() << cla.bad_arg << "\n";
+		Exit(2);
+	}
+	if(cla.ring_test) {
+		SetExitCode(FrameRetentionRing::RunSelfTest() ? 0 : 1);
+		return;
+	}
+	if(cla.live_test) {
+		SetExitCode(LiveStreamServer::RunSelfTest(true) ? 0 : 1);
+		return;
+	}
+	if(cla.live)
+		CloseInheritedDescriptors();
 	if(cla.review_self_test) {
 		if(!VideoFrameStoreSelfTest()) {
 			Cerr() << "review ring self-test failed\n";
@@ -216,36 +337,59 @@ CONSOLE_APP_MAIN {
 		}
 	}
 	else if(cla.source == "video") {
-#ifdef _WIN32
-		if(!FileExists(cla.video_path)) {
+		if(!cla.url && GetVideoInputKind(cla.video_path) == VIDEO_INPUT_FILE && !FileExists(cla.video_path)) {
 			Cerr() << "Video file does not exist: " << cla.video_path << "\n";
 			return;
 		}
-#else
-		Cerr() << "--source video (libavcodec decoding) is only supported on Windows in this build\n";
+		VideoFileSourceConfig vc;
+		vc.path = cla.video_path;
+		vc.backend = cla.video_backend;
+		String err;
+		if(FileVideoSource::PickBackend(vc, err).IsEmpty()) {
+			Cerr() << "--source video: " << err << "\n";
+			return;
+		}
+	}
+	if(cla.device_path.GetCount() && cla.source == "camera") {
+#ifndef PLATFORM_LINUX
+		Cerr() << "--device takes a device index on this platform\n";
 		return;
 #endif
+	}
+	int modes = (cla.live ? 1 : 0) + (cla.stream_y4m ? 1 : 0) + (cla.y4m_out.GetCount() ? 1 : 0);
+	if(modes > 1) {
+		Cerr() << "--live, --stream-y4m and --y4m-out are separate modes; choose one\n";
+		return;
+	}
+	if(modes && cla.wire_format == "yuv") {
+		Cerr() << "--wire-format yuv applies to the wire protocol only\n";
+		return;
 	}
 
 	if (cla.self_test) {
 		Image img;
 		if(cla.source == "red")
 			img = MakeRedImage(1920, 1080, true);
+		else if(cla.source == "pattern") {
+			One<VideoSource> src = MakeSource(cla, false, Rect());
+			VideoFrameStore st;
+			VideoSourceFrame f;
+			if(src->Open() && src->Grab(f, st))
+				img = f.image;
+		}
 		else if(cla.source == "image")
 			img = StreamRaster::LoadFileAny(cla.image_path);
 		else if(cla.source == "image-dir")
 			img = StreamRaster::LoadFileAny(image_dir_files[0]);
 		else if(cla.source == "video") {
-			VsmVideoFileFrameSource decoder;
-			String derr;
-			if(!decoder.Open(cla.video_path)
-			   || (cla.video_start_ms_set && !decoder.SeekMs(cla.video_start_ms))
-			   || (cla.video_start_ms_set ? !ReadVideoFrameAtOrAfter(decoder, cla.video_start_ms, img, derr)
-			                            : !decoder.NextFrame(img, derr))) {
-				if(derr.IsEmpty()) derr = decoder.GetLastError();
-				Cerr() << "Self-test failed: " << derr << "\n";
+			One<VideoSource> src = MakeSource(cla, false, Rect());
+			VideoFrameStore st;
+			VideoSourceFrame f;
+			if(!src->Open() || !src->Grab(f, st)) {
+				Cerr() << "Self-test failed: " << src->GetLastError() << "\n";
 				Exit(1);
 			}
+			img = f.image;
 		}
 		else if(cla.source == "screen") {
 			ScreenGrabber screen;
@@ -256,7 +400,11 @@ CONSOLE_APP_MAIN {
 			img = screen.Grab();
 		}
 		else if(cla.source == "camera") {
-			CameraVideoSource cam(cla.device_idx);
+			CameraVideoConfig cc;
+			cc.index = cla.device_idx;
+			cc.device = cla.device_path;
+			if(cla.size.cx > 0) cc.size = cla.size;
+			CameraVideoSource cam(cc);
 			img = cam.GrabImage();
 			if(img.IsEmpty() && !cam.GetLastError().IsEmpty())
 				Cerr() << cam.GetLastError() << "\n";
@@ -333,6 +481,70 @@ CONSOLE_APP_MAIN {
 		#else
 		Cout() << "Delayed capture not implemented for this platform.\n";
 		#endif
+		return;
+	}
+
+	if(modes) {
+		One<VideoSource> source = MakeSource(cla, has_screen_rect_req, screen_rect_req, true);
+		if(!source->Open()) {
+			Cerr() << "VideoServer: cannot open source '" << cla.source << "': " << source->GetLastError() << "\n";
+			Exit(2);
+		}
+		String info = source->GetOpenInfo();
+		if(info.GetCount())
+			(cla.y4m_out == "-" ? Cerr() : Cout()) << info << "\n";   // stdout may be the stream
+		int fps = source->GetFps() > 0 ? source->GetFps() : max(cla.fps, 1);
+		if(cla.live) {
+			LiveModeConfig lc;
+			lc.live = cla.live_cfg;
+			lc.live.token_secret = GetEnv("VSM_LIVE_SECRET");   // env, not argv: not visible in the process list
+			lc.duration_s = cla.duration_s;
+			lc.fallback_fps = max(cla.fps, 1);
+			lc.speed = cla.speed;
+			lc.exit_with_parent = cla.exit_with_parent;
+			lc.source_desc = cla.source;
+			if(cla.source == "video") lc.source_desc << ":" << cla.video_path;
+			else if(cla.source == "camera" && cla.device_path.GetCount()) lc.source_desc << ":" << cla.device_path;
+			else if(cla.source == "image") lc.source_desc << ":" << cla.image_path;
+			else if(cla.source == "image-dir") lc.source_desc << ":" << cla.image_dir;
+			SetExitCode(RunLiveMode(*source, lc));
+			return;
+		}
+		PlaybackRateControl rate(cla.speed);
+		VideoY4mOptions yo;
+		yo.fps = fps;
+		yo.max_frames = cla.max_frames;
+		if(cla.y4m_out.GetCount()) {
+			// stdio, so that FIFOs (named pipes) and stdout work as well as regular files
+			struct StdioOut : Stream {
+				FILE *f;
+				StdioOut(FILE *f) : f(f) { style = STRM_WRITE; }
+				void _Put(int c) override { if(fputc(c, f) == EOF) SetError(); }
+				void _Put(const void *d, dword n) override { if(fwrite(d, 1, n, f) != n) SetError(); }
+				void Flush() override { if(fflush(f) != 0) SetError(); }
+				bool IsOpen() const override { return true; }
+			};
+			FILE *fp = cla.y4m_out == "-" ? stdout : fopen(cla.y4m_out, "wb");
+			if(!fp) {
+				Cerr() << "VideoServer: cannot open " << cla.y4m_out << "\n";
+				Exit(2);
+			}
+			StdioOut out(fp);
+			String err;
+			int n = WriteVideoY4m(out, *source, yo, nullptr, &rate, nullptr, err);
+			fflush(fp);
+			if(fp != stdout) fclose(fp);
+			if(err.GetCount())
+				Cerr() << "VideoServer: y4m output stopped after " << n << " frames: " << err << "\n";
+			SetExitCode(n > 0 ? 0 : 3);
+			return;
+		}
+		Cout() << "VideoServer: y4m stream on tcp://127.0.0.1:" << cla.port << "\n";
+		Cout().Flush();
+		if(!RunVideoY4mServer(cla.port, *source, yo, 0, nullptr, &rate, nullptr)) {
+			Cerr() << "Failed to listen on port " << cla.port << "\n";
+			Exit(1);
+		}
 		return;
 	}
 

@@ -1,0 +1,11 @@
+description "VideoLive: live broadcast of a frame ring as RTMP, HTTP-FLV, MJPEG and HLS (ffmpeg encodes), with access tokens and a JSON control hook. POSIX\377";
+
+uses
+	Core,
+	VideoBase;
+
+file
+	AGENTS.md,
+	VideoLive.h,
+	LiveStream.h,
+	LiveStream.cpp;

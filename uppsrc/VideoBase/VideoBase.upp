@@ -1,4 +1,4 @@
-description "VideoBase: Core-only video building blocks: frame retention ring, playback rate control, ffmpeg raw-video pipe\377";
+description "VideoBase: Core-only video building blocks: frame retention ring, playback rate control, ffmpeg raw-video pipe, moving test pattern\377";
 
 uses
 	Core;
@@ -11,4 +11,6 @@ file
 	RateControl.h,
 	RateControl.cpp,
 	FfmpegPipe.h,
-	FfmpegPipe.cpp;
+	FfmpegPipe.cpp,
+	TestPattern.h,
+	TestPattern.cpp;

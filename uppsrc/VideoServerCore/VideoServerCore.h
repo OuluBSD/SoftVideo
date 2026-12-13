@@ -3,11 +3,12 @@
 
 // VideoServerCore: the frame server behind the VideoServer program, as a library.
 //
-//   VideoSource       one producer of frames (red test pattern, image, image directory,
-//                     screen, camera, video file)
+//   VideoSource       one producer of frames (red, moving test pattern, image, image
+//                     directory, screen, camera, video file / URL / ffmpeg device)
 //   VideoCapturePump  the capture thread: grabs from a source, encodes JPEG, publishes
 //   VideoFrameStore   the latest frame, the review ring and the shared session state
 //   VideoFrameServer  the TCP server speaking the VideoServer wire protocol v1/v2/v3
+//   WriteVideoY4m     YUV4MPEG2 output for players (file, FIFO, stdout or TCP)
 //
 // Wire protocol (little endian), unchanged from the single-file VideoServer:
 //   v1  client sends uint32 last_id; server replies uint32 id, uint32 size, payload
@@ -52,6 +53,10 @@ bool   CollectImageFiles(const String& dir, Vector<String>& files);   // sorted 
 Image  MakeRedImage(int w = 1920, int h = 1080, bool opaque = true);
 bool   ReadVideoFrameAtOrAfter(VsmVideoFileFrameSource& decoder, int64 requested_pts_ms,
                                Image& image, String& error);
+
+// Packed RGB24 <-> Image
+Image  ImageFromRgb24(const byte* rgb, int w, int h);
+void   ImageToRgb24(const Image& img, Vector<byte>& rgb);
 
 // ---------------------------------------------------------------------------
 // VideoFrameStore: state shared by the capture thread and the client threads.
@@ -176,6 +181,8 @@ public:
 	virtual String GetOpenInfo() const       { return Null; }
 	// Per-frame diagnostics for --debug; empty when the source has none.
 	virtual String GetDebugLine(double encode_ms, uint32 latest_id) const { return Null; }
+	// Native frame rate after Open(); 0 when the source has none (images, screen).
+	virtual int    GetFps() const            { return 0; }
 
 	String GetLastError() const              { return error_; }
 
@@ -192,6 +199,22 @@ public:
 
 private:
 	bool yuv_;
+};
+
+// Moving test pattern (RenderTestPatternFrame), one new frame per Grab.
+class PatternVideoSource : public VideoSource {
+public:
+	explicit PatternVideoSource(Size size = Size(640, 360), int fps = 25) : size_(size), fps_(fps) {}
+	String GetName() const override          { return "pattern"; }
+	bool   Open() override                   { n_ = 0; return size_.cx > 0 && size_.cy > 0; }
+	bool   Grab(VideoSourceFrame& frame, VideoFrameStore& store) override;
+	int    GetFps() const override           { return fps_; }
+
+private:
+	Size   size_;
+	int    fps_;
+	uint32 n_ = 0;
+	Vector<byte> rgb_;
 };
 
 // Reloads the file for every frame, so edits to the image show up live.
@@ -257,17 +280,26 @@ private:
 	ScreenGrabber grabber_;
 };
 
+struct CameraVideoConfig {
+	int    index = 0;            // Windows device index; /dev/video<index> on Linux
+	String device;               // Linux: device path, overrides index
+	Size   size = Size(1920, 1080);
+	int    fps = 30;
+};
+
 // Capture device: Media Foundation on Windows (decoded Image), V4L2 MJPEG through
 // VideoCapture on Linux (the device's JPEG is served unchanged).
 class CameraVideoSource : public VideoSource {
 public:
 	explicit CameraVideoSource(int device_index);
+	explicit CameraVideoSource(const CameraVideoConfig& cfg);
 	~CameraVideoSource();
 	String GetName() const override          { return "camera"; }
 	bool   Open() override;
 	bool   Grab(VideoSourceFrame& frame, VideoFrameStore& store) override;
 	void   Close() override;
 	String GetOpenInfo() const override      { return info_; }
+	int    GetFps() const override;
 
 	// Lists device names in index order (Windows and Linux).
 	static Vector<String> GetDeviceList();
@@ -277,30 +309,59 @@ public:
 private:
 	struct Impl;
 	One<Impl> impl_;
-	int    device_index_;
+	CameraVideoConfig cfg_;
 	String info_;
 };
 
 struct VideoFileSourceConfig {
+	// A file path, or for the ffmpeg backend also a URL (rtmp://, http://, rtsp://, ...),
+	// "lavfi:<spec>" (ffmpeg test source) or a V4L2 device path.
 	String path;
 	bool   start_ms_set = false;
 	int64  start_ms = 0;
 	double speed = 1.0;      // < 1 holds frames, > 1 skips frames
+	bool   loop = true;      // files only; URLs and devices end the source at EOF
+	Size   size = Size(0, 0);// devices and lavfi: requested size (0 = 640x480)
+	int    fps = 0;          // devices and lavfi: requested rate (0 = 30)
+	String backend;          // "libavcodec", "ffmpeg" or empty = libavcodec when built in, else ffmpeg
 };
 
-// Video file decoded in-process (VsmVideoFileFrameSource, libavcodec), looping forever.
+enum VideoInputKind { VIDEO_INPUT_FILE, VIDEO_INPUT_URL, VIDEO_INPUT_LAVFI, VIDEO_INPUT_DEVICE };
+VideoInputKind GetVideoInputKind(const String& path);
+
+// Video decoded either in-process (VsmVideoFileFrameSource, libavcodec; needs VideoCore
+// built with FFMPEG) or by an ffmpeg child process (VideoFfmpegPipe, POSIX). Files loop forever.
 class FileVideoSource : public VideoSource {
 public:
 	explicit FileVideoSource(const VideoFileSourceConfig& cfg) : cfg_(cfg) {}
 	String GetName() const override          { return "video"; }
 	bool   Open() override;
 	bool   Grab(VideoSourceFrame& frame, VideoFrameStore& store) override;
+	void   Close() override;
 	String GetOpenInfo() const override      { return info_; }
 	String GetDebugLine(double encode_ms, uint32 latest_id) const override;
+	int    GetFps() const override;
+
+	// The backend Open() would pick for cfg, or empty with error when there is none.
+	static String PickBackend(const VideoFileSourceConfig& cfg, String& error);
 
 private:
+	bool   OpenPipe(int64 start_ms);
+	bool   NextFrame(Image& img, String& error);
+	int64  GetPtsMs() const;
+	int64  GetLoopCount() const;
+	int64  GetDecodedCount() const;
+
 	VideoFileSourceConfig   cfg_;
 	VsmVideoFileFrameSource decoder_;
+	bool    use_pipe_ = false;
+	One<VideoFfmpegPipe> pipe_;
+	VideoInputKind kind_ = VIDEO_INPUT_FILE;
+	int64   pipe_base_ms_ = 0;    // pts of the first frame of the current pipe
+	int64   pipe_last_pts_ = -1;
+	int64   pipe_loops_ = 0;
+	int64   pipe_decoded_ = 0;
+	Vector<byte> rgb_;
 	int     advance_period_ = 1;
 	int     advance_count_ = 1;
 	int64   iter_ = 0;
@@ -309,6 +370,33 @@ private:
 	double  decode_ms_ = 0;
 	String  info_;
 };
+
+// ---------------------------------------------------------------------------
+// Decoded frames for the live and Y4M outputs
+
+// The frame as an Image: the image itself, or the JPEG payload decoded. False for a
+// YUV payload, a decode error or an empty frame.
+bool   VideoSourceFrameToImage(const VideoSourceFrame& frame, Image& out);
+
+// ---------------------------------------------------------------------------
+// YUV4MPEG2 (4:4:4) output, playable by mpv, mplayer, ffplay and ffmpeg.
+
+struct VideoY4mOptions {
+	int  fps = 25;           // stream header rate and pacing rate
+	int  max_frames = 0;     // 0 = until the source ends or running turns false
+	bool paced = true;       // wall-clock pacing at fps (scaled by the rate control)
+};
+
+// Writes the header for the first frame's size, then frames until the source ends,
+// the stream fails or *running turns false. Frames of a different size are rescaled.
+// rate (optional) adds speed, pause and stepping; rate_lock guards it if shared.
+// Returns the number of frames written; error says why it stopped (empty at max_frames).
+int    WriteVideoY4m(Stream& out, VideoSource& source, const VideoY4mOptions& opt,
+                     const std::atomic<bool>* running, PlaybackRateControl* rate, Mutex* rate_lock,
+                     String& error);
+// Serves one Y4M stream per TCP client, max_clients in turn (0 = until *running is false).
+bool   RunVideoY4mServer(int port, VideoSource& source, const VideoY4mOptions& opt, int max_clients,
+                         const std::atomic<bool>* running, PlaybackRateControl* rate, Mutex* rate_lock);
 
 // ---------------------------------------------------------------------------
 // VideoCapturePump: the capture thread.

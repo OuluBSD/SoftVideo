@@ -6,5 +6,6 @@
 #include "FrameRing.h"
 #include "RateControl.h"
 #include "FfmpegPipe.h"
+#include "TestPattern.h"
 
 #endif

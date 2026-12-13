@@ -8,6 +8,9 @@ public:
 	VsmVideoFileFrameSource();
 	~VsmVideoFileFrameSource();
 
+	// False when VideoCore was built without the FFMPEG flag (Open() then always fails).
+	static bool IsSupported();
+
 	void SetLooping(bool looping)                  { looping_ = looping; }
 	void SetFfmpegDllDirectory(const String& path) { ffmpeg_dll_directory_ = path; }
 

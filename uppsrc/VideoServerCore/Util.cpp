@@ -1,4 +1,5 @@
 #include "VideoServerCore.h"
+#include <plugin/jpg/jpg.h>
 
 namespace Upp {
 
@@ -125,6 +126,47 @@ bool ReadVideoFrameAtOrAfter(VsmVideoFileFrameSource& decoder, int64 requested_p
 		if(!decoder.NextFrame(image, error)) return false;
 		if(decoder.GetLastPtsMs() >= requested_pts_ms) return true;
 	}
+}
+
+Image ImageFromRgb24(const byte* rgb, int w, int h)
+{
+	if(w <= 0 || h <= 0)
+		return Image();
+	ImageBuffer ib(w, h);
+	RGBA* d = ~ib;
+	for(int i = 0; i < w * h; i++, rgb += 3, d++) {
+		d->r = rgb[0];
+		d->g = rgb[1];
+		d->b = rgb[2];
+		d->a = 255;
+	}
+	return Image(ib);
+}
+
+void ImageToRgb24(const Image& img, Vector<byte>& rgb)
+{
+	int n = img.GetLength();
+	rgb.SetCount(n * 3);
+	const RGBA* s = ~img;
+	byte* d = rgb.Begin();
+	for(int i = 0; i < n; i++, s++, d += 3) {
+		d[0] = s->r;
+		d[1] = s->g;
+		d[2] = s->b;
+	}
+}
+
+bool VideoSourceFrameToImage(const VideoSourceFrame& frame, Image& out)
+{
+	if(!frame.image.IsEmpty()) {
+		out = frame.image;
+		return true;
+	}
+	if(frame.payload.GetCount() >= 2 && (byte)frame.payload[0] == 0xFF && (byte)frame.payload[1] == 0xD8) {
+		out = JPGRaster().LoadString(frame.payload);
+		return !out.IsEmpty();
+	}
+	return false;
 }
 
 }

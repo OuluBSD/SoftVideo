@@ -35,6 +35,8 @@ struct VsmVideoFileFrameSource::Data {
 	}
 };
 
+bool VsmVideoFileFrameSource::IsSupported() { return true; }
+
 VsmVideoFileFrameSource::VsmVideoFileFrameSource() {}
 
 VsmVideoFileFrameSource::~VsmVideoFileFrameSource() {
@@ -246,6 +248,8 @@ double VsmVideoFileFrameSource::LastPtsSeconds() const {
 #else
 
 struct VsmVideoFileFrameSource::Data {};
+
+bool VsmVideoFileFrameSource::IsSupported() { return false; }
 
 VsmVideoFileFrameSource::VsmVideoFileFrameSource() {}
 VsmVideoFileFrameSource::~VsmVideoFileFrameSource() {}

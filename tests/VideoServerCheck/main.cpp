@@ -240,7 +240,7 @@ static void CheckReviewAndPull()
 	server_thread.Wait();
 }
 
-static void CheckVideoFile(const String& path)
+static void CheckVideoFile(String path)
 {
 	Cout() << "[5] video file source\n";
 	VideoFrameStore store;
@@ -248,8 +248,17 @@ static void CheckVideoFile(const String& path)
 	vc.path = AppendFileName(GetTempDirectory(), "no-such-video.mp4");
 	FileVideoSource missing(vc);
 	Check(!missing.Open() && missing.GetLastError().StartsWith("Failed to open video source"), "missing file is reported");
+	String made;
+	if(path.IsEmpty() && VideoFfmpegPipe::HasFfmpeg()) {
+		// 2 s at 10 fps, made by ffmpeg: decoded through the ffmpeg backend
+		made = AppendFileName(GetTempDirectory(), "videoservercheck-" + AsString(GetTickCount()) + ".mp4");
+		String cmd = "ffmpeg -nostdin -v error -y -f lavfi -i testsrc=size=160x120:rate=10:duration=2 -pix_fmt yuv420p "
+		             + VideoFfmpegPipe::ShellQuote(made);
+		if(system(cmd) == 0 && FileExists(made))
+			path = made;
+	}
 	if(path.IsEmpty()) {
-		Cout() << "  skip real file (pass --video FILE)\n";
+		Cout() << "  skip real file (no ffmpeg; pass --video FILE)\n";
 		return;
 	}
 	vc.path = path;
@@ -280,6 +289,89 @@ static void CheckVideoFile(const String& path)
 	uint32 id = pull_store.GetLatest(1, data, pts, loop);
 	VideoCapturePump::Step(pulled, pull_store, cfg);
 	Check(id == 1 && pull_store.GetLatestId() == 2, "pull mode: a consumed frame lets the source advance");
+
+	if(made.GetCount()) {
+		// the generated clip has 20 frames: the 21st read loops
+		VideoFileSourceConfig lc;
+		lc.path = made;
+		FileVideoSource looped(lc);
+		VideoFrameStore ls;
+		bool ok = looped.Open();
+		VideoSourceFrame f;
+		for(int i = 0; ok && i < 21; i++) {
+			f.Clear();
+			ok = looped.Grab(f, ls);
+		}
+		Check(ok && f.loop == 1 && f.pts_ms == 0 && looped.GetFps() == 10, "ffmpeg backend loops the file (loop "
+		      + AsString(f.loop) + ", pts " + AsString(f.pts_ms) + ")");
+		lc.start_ms_set = true;
+		lc.start_ms = 1500;
+		FileVideoSource seeked(lc);
+		f.Clear();
+		Check(seeked.Open() && seeked.Grab(f, ls) && f.pts_ms == 1500, "start offset gives the PTS (" + AsString(f.pts_ms) + ")");
+		DeleteFile(made);
+	}
+}
+
+static void CheckPatternAndY4m()
+{
+	Cout() << "[6] pattern source, RGB helpers, Y4M output\n";
+	Vector<byte> rgb;
+	for(int i = 0; i < 4 * 2; i++) { rgb.Add((byte)(i * 10)); rgb.Add((byte)(i * 10 + 1)); rgb.Add((byte)(i * 10 + 2)); }
+	Image img = ImageFromRgb24(rgb.Begin(), 4, 2);
+	Vector<byte> back;
+	ImageToRgb24(img, back);
+	Check(img.GetSize() == Size(4, 2) && img[0][1].r == 10 && img[0][1].g == 11 && img[0][1].b == 12 && back == rgb,
+	      "RGB24 <-> Image round trip");
+
+	Check(GetVideoInputKind("a/b.mp4") == VIDEO_INPUT_FILE && GetVideoInputKind("rtmp://h/live/x") == VIDEO_INPUT_URL
+	      && GetVideoInputKind("lavfi:testsrc") == VIDEO_INPUT_LAVFI && GetVideoInputKind("/dev/video0") == VIDEO_INPUT_DEVICE,
+	      "video input kinds");
+	VideoFileSourceConfig bad;
+	bad.path = "x.mp4";
+	bad.backend = "nonsense";
+	String err;
+	Check(FileVideoSource::PickBackend(bad, err).IsEmpty() && err.GetCount(), "unknown backend is refused");
+
+	PatternVideoSource pat(Size(160, 90), 25);
+	VideoFrameStore store;
+	VideoSourceFrame a, b;
+	Check(pat.Open() && pat.Grab(a, store) && pat.Grab(b, store) && a.image.GetSize() == Size(160, 90)
+	      && a.image != b.image && pat.GetFps() == 25, "pattern frames have the size and differ");
+	VideoFrameStore pst;
+	VideoPumpConfig cfg;
+	cfg.no_touch = true;
+	Check(VideoCapturePump::Step(pat, pst, cfg) && pst.GetLatestId() == 1, "pattern frame goes through the pump");
+
+	Image dec;
+	VideoSourceFrame jf;
+	jf.payload = SmallJpeg(LtBlue(), 32, 24);
+	Check(VideoSourceFrameToImage(jf, dec) && dec.GetSize() == Size(32, 24), "JPEG payload decodes to an Image");
+	VideoSourceFrame yf;
+	yf.payload = VideoServerYuvPacket(2, 1, (const unsigned char*)"abcd", 4);
+	Check(!VideoSourceFrameToImage(yf, dec), "YUV payload is not decoded");
+
+	StringStream ss;
+	VideoY4mOptions yo;
+	yo.fps = 25;
+	yo.max_frames = 3;
+	yo.paced = false;
+	PatternVideoSource p2(Size(8, 4), 25);
+	p2.Open();
+	int n = WriteVideoY4m(ss, p2, yo, nullptr, nullptr, nullptr, err);
+	String y = ss.GetResult();
+	String head = "YUV4MPEG2 W8 H4 F25:1 Ip A1:1 C444\n";
+	Check(n == 3 && err.IsEmpty() && y.StartsWith(head) && y.GetCount() == head.GetCount() + 3 * (6 + 8 * 4 * 3)
+	      && y.Find("FRAME\n", head.GetCount()) == head.GetCount(), "Y4M: header and three 4:4:4 frames");
+
+	PlaybackRateControl rate;
+	rate.RequestStep(2);   // paused, two steps queued
+	StringStream s2;
+	yo.max_frames = 2;
+	PatternVideoSource p3(Size(8, 4), 25);
+	p3.Open();
+	n = WriteVideoY4m(s2, p3, yo, nullptr, &rate, nullptr, err);
+	Check(n == 2 && rate.IsPaused() && rate.GetPendingSteps() == 0, "Y4M: paused output advances by steps");
 }
 
 CONSOLE_APP_MAIN
@@ -295,6 +387,7 @@ CONSOLE_APP_MAIN
 	CheckServer();
 	CheckReviewAndPull();
 	CheckVideoFile(video);
+	CheckPatternAndY4m();
 
 	if(failures) {
 		Cout() << failures << " check(s) FAILED\n";

@@ -22,6 +22,13 @@ bool RedVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
 	return true;
 }
 
+bool PatternVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
+{
+	RenderTestPatternFrame(size_.cx, size_.cy, n_++, fps_, rgb_);
+	frame.image = ImageFromRgb24(rgb_.Begin(), size_.cx, size_.cy);
+	return true;
+}
+
 bool ImageVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
 {
 	frame.image = StreamRaster::LoadFileAny(path_);
@@ -98,23 +105,160 @@ bool ScreenVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
 // bump); speed >= 1.0 -> decode-advance advance_count_ times per serving
 // iteration (fast-forward). speed == 1.0 gives one decode per iteration.
 
+VideoInputKind GetVideoInputKind(const String& path)
+{
+	if(path.StartsWith("lavfi:"))
+		return VIDEO_INPUT_LAVFI;
+	if(path.Find("://") > 0)
+		return VIDEO_INPUT_URL;
+	if(path.StartsWith("/dev/"))
+		return VIDEO_INPUT_DEVICE;
+	return VIDEO_INPUT_FILE;
+}
+
+String FileVideoSource::PickBackend(const VideoFileSourceConfig& cfg, String& error)
+{
+	bool lib = VsmVideoFileFrameSource::IsSupported();
+	bool pipe = VideoFfmpegPipe::HasFfmpeg();
+	VideoInputKind kind = GetVideoInputKind(cfg.path);
+	if(cfg.backend == "libavcodec" || (cfg.backend.IsEmpty() && lib && kind == VIDEO_INPUT_FILE)) {
+		if(!lib) {
+			error = "libavcodec decoding is not built in (VideoCore without the FFMPEG flag)";
+			return Null;
+		}
+		if(kind != VIDEO_INPUT_FILE) {
+			error = "the libavcodec backend plays files only; use the ffmpeg backend for " + cfg.path;
+			return Null;
+		}
+		return "libavcodec";
+	}
+	if(cfg.backend.GetCount() && cfg.backend != "ffmpeg") {
+		error = "unknown video backend: " + cfg.backend;
+		return Null;
+	}
+	if(!pipe) {
+#ifdef PLATFORM_POSIX
+		error = "video decoding needs the ffmpeg program in PATH (or a build with libavcodec)";
+#else
+		error = "video decoding needs libavcodec (build VideoCore with the FFMPEG flag)";
+#endif
+		return Null;
+	}
+	return "ffmpeg";
+}
+
+bool FileVideoSource::OpenPipe(int64 start_ms)
+{
+	String in;
+	if(kind_ == VIDEO_INPUT_LAVFI)
+		in = "-f lavfi -i " + VideoFfmpegPipe::ShellQuote(cfg_.path.Mid(6));
+	else if(kind_ == VIDEO_INPUT_DEVICE) {
+		Size sz = cfg_.size.cx > 0 && cfg_.size.cy > 0 ? cfg_.size : Size(640, 480);
+		in << "-f v4l2 -framerate " << (cfg_.fps > 0 ? cfg_.fps : 30)
+		   << " -video_size " << sz.cx << "x" << sz.cy << " -i " << VideoFfmpegPipe::ShellQuote(cfg_.path);
+	}
+	else if(kind_ == VIDEO_INPUT_URL)
+		in = "-fflags nobuffer -i " + VideoFfmpegPipe::ShellQuote(cfg_.path);
+	else
+		in = "-i " + VideoFfmpegPipe::ShellQuote(cfg_.path);
+	pipe_.Create();
+	// Native size and rate (probed). lavfi specs carry their own size and rate.
+	if(!pipe_->Open(in, 3, 0, 0, 0, start_ms)) {
+		error_ = pipe_->GetLastError();
+		pipe_.Clear();
+		return false;
+	}
+	pipe_base_ms_ = start_ms;
+	return true;
+}
+
+int FileVideoSource::GetFps() const
+{
+	if(use_pipe_)
+		return pipe_ ? pipe_->GetFPS() : 0;
+	return decoder_.GetFPS();
+}
+
+int64 FileVideoSource::GetPtsMs() const       { return use_pipe_ ? pipe_last_pts_ : decoder_.GetLastPtsMs(); }
+int64 FileVideoSource::GetLoopCount() const   { return use_pipe_ ? pipe_loops_ : decoder_.GetLoopCount(); }
+int64 FileVideoSource::GetDecodedCount() const { return use_pipe_ ? pipe_decoded_ : decoder_.GetDecodedFrameCount(); }
+
+bool FileVideoSource::NextFrame(Image& img, String& error)
+{
+	if(!use_pipe_)
+		return decoder_.NextFrame(img, error);
+	if(!pipe_) {
+		error = "video source is not open";
+		return false;
+	}
+	if(!pipe_->ReadFrame(rgb_)) {
+		String why = pipe_->GetLastError();
+		if(kind_ != VIDEO_INPUT_FILE || !cfg_.loop) {
+			error = why.IsEmpty() ? String("video source ended") : why;
+			return false;
+		}
+		// Loop: restart from the beginning.
+		if(pipe_->GetFrameIndex() == 0 || !OpenPipe(0)) {
+			error = why.IsEmpty() ? String("no frames in video file") : why;
+			return false;
+		}
+		pipe_loops_++;
+		if(!pipe_->ReadFrame(rgb_)) {
+			error = pipe_->GetLastError();
+			return false;
+		}
+	}
+	int fps = pipe_->GetFPS() > 0 ? pipe_->GetFPS() : 30;
+	pipe_last_pts_ = pipe_base_ms_ + (pipe_->GetFrameIndex() - 1) * 1000 / fps;
+	pipe_decoded_++;
+	img = ImageFromRgb24(rgb_.Begin(), pipe_->GetWidth(), pipe_->GetHeight());
+	return true;
+}
+
+void FileVideoSource::Close()
+{
+	pipe_.Clear();
+	decoder_.Close();
+}
+
 bool FileVideoSource::Open()
 {
 	String derr;
-	decoder_.SetLooping(true);
-	if(!decoder_.Open(cfg_.path)) {
-		error_ = "Failed to open video source: " + decoder_.GetLastError();
+	kind_ = GetVideoInputKind(cfg_.path);
+	String backend = PickBackend(cfg_, derr);
+	if(backend.IsEmpty()) {
+		error_ = "Failed to open video source: " + derr;
 		return false;
 	}
-	if(cfg_.start_ms_set && !decoder_.SeekMs(cfg_.start_ms)) {
-		error_ = "Failed to seek video source: " + decoder_.GetLastError();
-		return false;
-	}
-	if(cfg_.start_ms_set) {
-		Image seek_frame;
-		if(!ReadVideoFrameAtOrAfter(decoder_, cfg_.start_ms, seek_frame, derr)) {
-			error_ = "Failed to advance video source to requested start: " + derr;
+	use_pipe_ = backend == "ffmpeg";
+	pipe_loops_ = pipe_decoded_ = 0;
+	pipe_last_pts_ = -1;
+	if(use_pipe_) {
+		if(kind_ == VIDEO_INPUT_FILE && !FileExists(cfg_.path)) {
+			error_ = "Failed to open video source: video file not found: " + cfg_.path;
 			return false;
+		}
+		if(!OpenPipe(cfg_.start_ms_set ? cfg_.start_ms : 0)) {
+			error_ = "Failed to open video source: " + error_;
+			return false;
+		}
+	}
+	else {
+		decoder_.SetLooping(cfg_.loop);
+		if(!decoder_.Open(cfg_.path)) {
+			error_ = "Failed to open video source: " + decoder_.GetLastError();
+			return false;
+		}
+		if(cfg_.start_ms_set && !decoder_.SeekMs(cfg_.start_ms)) {
+			error_ = "Failed to seek video source: " + decoder_.GetLastError();
+			return false;
+		}
+		if(cfg_.start_ms_set) {
+			Image seek_frame;
+			if(!ReadVideoFrameAtOrAfter(decoder_, cfg_.start_ms, seek_frame, derr)) {
+				error_ = "Failed to advance video source to requested start: " + derr;
+				return false;
+			}
 		}
 	}
 	advance_period_ = advance_count_ = 1;
@@ -124,7 +268,7 @@ bool FileVideoSource::Open()
 		advance_count_ = max(1, (int)(cfg_.speed + 0.5));
 	iter_ = 0;
 	info_.Clear();
-	info_ << "video_source_opened backend=libavcodec file=" << cfg_.path
+	info_ << "video_source_opened backend=" << backend << " file=" << cfg_.path
 	      << " requested_start_ms=" << (cfg_.start_ms_set ? AsString(cfg_.start_ms) : String("default"))
 	      << " speed=" << cfg_.speed
 	      << " advance_period=" << advance_period_
@@ -148,7 +292,7 @@ bool FileVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
 		TimeStop decode_ts;
 		bool ok = true;
 		for(int k = 0; k < advance_count_ && ok; k++)
-			ok = decoder_.NextFrame(frame.image, derr);
+			ok = NextFrame(frame.image, derr);
 		decode_ms_ = decode_ts.Elapsed() / 1000.0;
 		if(!ok) {
 			error_ = "Failed to decode video frame: " + derr;
@@ -164,8 +308,8 @@ bool FileVideoSource::Grab(VideoSourceFrame& frame, VideoFrameStore& store)
 		frame.image = held_;
 		frame.held = true;
 	}
-	frame.pts_ms = decoder_.GetLastPtsMs();
-	frame.loop = decoder_.GetLoopCount();
+	frame.pts_ms = GetPtsMs();
+	frame.loop = GetLoopCount();
 	return true;
 }
 
@@ -175,9 +319,9 @@ String FileVideoSource::GetDebugLine(double encode_ms, uint32 latest_id) const
 	s << "debug video advance=" << (advanced_ ? 1 : 0)
 	  << " decode_ms=" << Format("%.2f", decode_ms_)
 	  << " encode_ms=" << Format("%.2f", encode_ms)
-	  << " loops=" << decoder_.GetLoopCount()
-	  << " frames_decoded=" << decoder_.GetDecodedFrameCount()
-	  << " pts_s=" << Format("%.3f", decoder_.LastPtsSeconds())
+	  << " loops=" << GetLoopCount()
+	  << " frames_decoded=" << GetDecodedCount()
+	  << " pts_s=" << Format("%.3f", GetPtsMs() / 1000.0)
 	  << " id=" << latest_id;
 	return s;
 }

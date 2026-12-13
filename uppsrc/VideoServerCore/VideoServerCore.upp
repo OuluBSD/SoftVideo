@@ -1,4 +1,4 @@
-description "VideoServerCore: frame server library behind VideoServer: sources (red, image, image-dir, screen, camera, video file), capture pump, frame store with review ring, TCP wire protocol v1/v2/v3\377";
+description "VideoServerCore: frame server library behind VideoServer: sources (red, pattern, image, image-dir, screen, camera, video file/URL via libavcodec or ffmpeg), capture pump, frame store with review ring, TCP wire protocol v1/v2/v3, Y4M output\377";
 
 uses
 	Core,
@@ -20,4 +20,5 @@ file
 	Util.cpp,
 	FrameStore.cpp,
 	Sources.cpp,
+	Y4m.cpp,
 	Platform.cpp options(BUILDER_OPTION) NOBLITZ;

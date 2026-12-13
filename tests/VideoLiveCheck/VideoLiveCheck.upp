@@ -1,0 +1,11 @@
+description "VideoLiveCheck: LiveStreamServer protocol unit tests; --e2e adds the ffmpeg end-to-end tests\377";
+
+uses
+	Core,
+	VideoLive;
+
+file
+	main.cpp;
+
+mainconfig
+	"" = "";
