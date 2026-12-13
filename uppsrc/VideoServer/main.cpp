@@ -198,7 +198,7 @@ struct LocalCommandLineArguments {
 		       << "  --stream-y4m     Serve a Y4M stream on --port instead of the wire protocol\n"
 		       << "                   (mpv tcp://127.0.0.1:PORT)\n"
 		       << "  --y4m-out <file|fifo|->  Write a Y4M stream to a file, FIFO or stdout\n"
-		       << "  --max-frames <N> Stop Y4M output after N frames\n"
+		       << "  --max-frames <N> Stop Y4M output after N frames (--stream-y4m: serve one client, then exit)\n"
 		       << "\nLive broadcast (POSIX; ffmpeg encodes):\n"
 		       << "  --live           Serve RTMP, HTTP-FLV, MJPEG, HLS, a status page and JSON control:\n"
 		       << "                   rtmp://host:P/APP/STREAM, http://host:P/APP/STREAM.flv|.mjpeg|.jpg,\n"
@@ -541,7 +541,9 @@ CONSOLE_APP_MAIN {
 		}
 		Cout() << "VideoServer: y4m stream on tcp://127.0.0.1:" << cla.port << "\n";
 		Cout().Flush();
-		if(!RunVideoY4mServer(cla.port, *source, yo, 0, nullptr, &rate, nullptr)) {
+		// A finite stream (--max-frames) is served to one client, then the server exits;
+		// an endless one serves clients one after another until the process is stopped.
+		if(!RunVideoY4mServer(cla.port, *source, yo, cla.max_frames > 0 ? 1 : 0, nullptr, &rate, nullptr)) {
 			Cerr() << "Failed to listen on port " << cla.port << "\n";
 			Exit(1);
 		}
